@@ -33,7 +33,7 @@ def cast_features(table: pl.DataFrame):
     for col in table.columns:
         try:
             table = table.with_columns(pl.col(col).cast(pl.Float64))
-        except pl.ComputeError:
+        except (pl.exceptions.ComputeError, pl.exceptions.InvalidOperationError):
             table = table.with_columns(pl.col(col).cast(pl.Utf8))
     return table
 
@@ -87,7 +87,7 @@ def prepare_dfs_table(
 
     # DFS does not support joining on columns that include duplicated values.
     left_table_dedup = left_table.unique(left_on).to_pandas()
-    right_table = right_table.with_row_count("index").to_pandas()
+    right_table = right_table.with_row_index("index").to_pandas()
 
     es = ft.EntitySet()
     left_types = get_logical_types(left_table_dedup)
@@ -132,7 +132,9 @@ def prepare_dfs_table(
     right = pl.from_pandas(new_df[feat_columns].reset_index()).with_columns(
         pl.col(left_on).cast(str)
     )
-    augmented_table = left_table.join(right, how="left", on=left_on)
+    augmented_table = left_table.join(
+        right, how="left", on=left_on, maintain_order="left"
+    )
 
     return augmented_table
 
@@ -156,7 +158,9 @@ def execute_join_with_aggregation(
             )
 
     # TODO: this will probably break when right_on contains more than one column, but I don't care for now
-    right_table = right_table.filter(pl.col(right_on).is_in(left_table[left_on]))
+    right_table = right_table.filter(
+        pl.col(right_on).is_in(left_table[left_on].to_series().implode())
+    )
 
     if aggregation == "dfs":
         merged = prepare_dfs_table(
@@ -286,7 +290,14 @@ def execute_join(
             raise KeyError("Columns in `on` were not found.")
 
         joined_table = (
-            left_table.lazy().join(right_table.lazy(), on=on, how=how).collect()
+            left_table.lazy()
+            .join(
+                right_table.lazy(),
+                on=on,
+                how=how,
+                maintain_order="left",
+            )
+            .collect()
         )
 
     elif left_on is not None and right_on is not None:
@@ -304,6 +315,10 @@ def execute_join(
                 right_on=right_on,
                 how=how,
                 suffix=suffix,
+                # NOTE: polars >= 1.0 does not preserve the left row order on joins
+                # by default. The pipeline passes `y` separately from `X`, so the
+                # joined features must stay aligned with the original rows.
+                maintain_order="left",
             )
             .collect()
         )
@@ -380,7 +395,7 @@ def aggregate_mean(target_table, aggr_columns):
     Returns:
         pl.DataFrame: Deduplicated dataframe.
     """
-    df_dedup = target_table.groupby(aggr_columns).agg(
+    df_dedup = target_table.group_by(aggr_columns).agg(
         cs.string().mode().sort(descending=True).first(), cs.numeric().mean()
     )
     return df_dedup

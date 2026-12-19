@@ -90,7 +90,7 @@ fres = (
         right_on="index_name",
     )
     .select(pl.col("jd_method", "total_pipeline", "total_query", "total_create"))
-    .melt(id_vars=["jd_method"])
+    .unpivot(index=["jd_method"])
 )
 #%%
 fig, ax = plt.subplots(squeeze=True, figsize=(5, 2.5), layout="constrained")

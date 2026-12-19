@@ -34,7 +34,7 @@ def prepare_relative_times(df, grouping_variable):
         .with_columns(cs.starts_with("time_") / pl.col("total"))
         .sort("total")
         .drop("total")
-        .melt(id_vars=grouping_variable)
+        .unpivot(index=grouping_variable)
     )
     return f
 
@@ -52,7 +52,7 @@ def prepare_absolute_times(df, grouping_variable):
         .with_columns(pl.sum_horizontal(cs.numeric()).alias("total"))
         .sort("total")
         .drop("total")
-        .melt(id_vars=grouping_variable)
+        .unpivot(index=grouping_variable)
     )
     return f
 
@@ -69,7 +69,7 @@ def prepare_total_times(df, grouping_variable):
         )
         .with_columns(pl.sum_horizontal(cs.numeric()).alias("total"))
         .drop(cs.starts_with("time_"))
-        .melt(id_vars=grouping_variable)
+        .unpivot(index=grouping_variable)
     )
     return f
 
@@ -102,7 +102,9 @@ def prepare_subplot(df, ax, grouping_variable, variant: str = "absolute"):
     df_c = pl.concat(to_concat)
     df_c = df_c.with_columns(
         pl.col(grouping_variable)
-        .map_elements(constants.ORDER_MAPPING[grouping_variable].index)
+        .map_elements(
+            constants.ORDER_MAPPING[grouping_variable].index, return_dtype=pl.Int64
+        )
         .alias("order")
     ).sort("order", descending=True)
 
@@ -110,7 +112,10 @@ def prepare_subplot(df, ax, grouping_variable, variant: str = "absolute"):
     df_medians = (
         df.with_columns(
             pl.col(grouping_variable)
-            .map_elements(constants.ORDER_MAPPING[grouping_variable].index)
+            .map_elements(
+                constants.ORDER_MAPPING[grouping_variable].index,
+                return_dtype=pl.Int64,
+            )
             .alias("order")
         )
         .sort("order", descending=True)
