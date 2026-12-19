@@ -317,7 +317,7 @@ class QueryResult:
         df = pl.read_parquet(self.source_mdata.path)
 
         if self.query_column not in df.columns:
-            raise pl.ColumnNotFoundError()
+            raise pl.exceptions.ColumnNotFoundError()
         if index.index_name != "starmie":
             query = df[self.query_column].drop_nulls()
         else:

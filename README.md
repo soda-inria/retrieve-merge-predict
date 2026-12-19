@@ -6,8 +6,6 @@ described in the paper "Retrieve, Merge, Predict: Augmenting Tables with Data La
 We model a scenaro where the user wants to apply a ML predictor on a base table, 
 after augmenting it by adding features found in a data lake. 
 
-![](doc/images/pipeline.png)
-
 This repository includes code necessary for: 
 - Preparing and indexing an arbitrary data lake so that the tables it contains 
 can be used by the pipeline
@@ -31,7 +29,7 @@ The base tables used for the experiments are provided in `data/source_tables/`.
 Please convert your data to parquet before working on the pipeline.
 
 **NOTE:** We recommend to use the smaller `binary_update` data lake and its 
-corresponding configurations to set up the data structures and debug potential 
+corresponding configurations to set up the data structures and debug potential
 issues, as all preparation steps are significantly faster than with larger data lakes.
 
 # Dataset info
@@ -64,18 +62,137 @@ To implement Starmie in our pipeline, we implemented modifications that are trac
 The fork includes some additional bindings that we added to produce results in the
 format required by the pipeline. 
 
+Starmie is not managed by the pixi environments: it runs outside this
+repository (from the fork), and its results are imported with
+`scripts/preparation/import_from_starmie.py` (run as
+`PYTHONPATH=. python scripts/preparation/import_from_starmie.py <STARMIE_DIR>`),
+which reads the Starmie parquet files and writes the index pickles that the
+pipeline loads.
+
 
 # Installing the requirements
-We recommend to use conda environments to fetch the required packages. File `environment.yaml` contains the
-required dependencies and allows to create directly a conda environment:
+The Python environments are managed with [pixi](https://pixi.sh). Install pixi
+(e.g. `curl -fsSL https://pixi.sh/install.sh | bash`, see the pixi documentation
+for other platforms), then install the environment you need from the root of this
+repository. There is no automatic default environment: bare `pixi install` or
+`pixi run` target an empty `default` environment, so always pass `-e latest` or
+`-e legacy`.
+
+`pixi.toml` defines two separate environments:
+
+| Environment | Contents | Use it for |
+| --- | --- | --- |
+| `latest` | Current versions of the dependencies on Python 3.12, including `skrub` and `pytabkit`. | Working on HEAD, running new experiments, preparing data lakes. |
+| `legacy` | The paper-era pins (Python 3.10, pandas 1.5.3, polars 0.20.5, ...). Does not include `skrub` or `pytabkit`. | Reproducing the VLDB results at the git tag `vldb_revision` (CatBoost and linear models only). |
+
+Install the environment you need:
 ```
-conda env create --file=environment.yaml
-conda activate bench
+pixi install -e latest
+pixi install -e legacy
 ```
-Then, install the remaining dependencies with pip:
+
+Commands are run through pixi with `pixi run -e <env> <command>`. For example:
 ```
-pip install -r requirements.txt
+pixi run -e latest python main.py --input_path config/evaluation/general/config-binary.toml
 ```
+
+Most steps also have a named task, so the same command can be written as
+`pixi run -e latest run -- --input_path config/evaluation/general/config-binary.toml`.
+Anything after `--` is passed to the script as a command line argument.
+
+| Task | Command | Purpose |
+| --- | --- | --- |
+| `run` | `python main.py` | Run the experiment pipeline from a configuration file. |
+| `slurm` | `python main_slurm.py` | Submit experiments to a SLURM cluster with `submitit`. |
+| `create-metadata` | `PYTHONPATH=. python scripts/preparation/metadata_creation.py` | Build the metadata index for a data lake folder. |
+| `prepare-retrieval` | `PYTHONPATH=. python scripts/preparation/prepare_retrieval_methods.py` | Prepare the retrieval-method indices from a configuration file. |
+| `query` | `python query_indices.py` | Query the prepared retrieval indices from a configuration file. |
+| `profile-retrieval` | `python profile_retrieval.py` | Profile runtime and peak memory of the retrieval methods. |
+| `lint` | `pre-commit run --all-files` | Run the pre-commit hooks on all files. |
+
+The tasks are available in both environments, but `slurm` needs `submitit` and
+`apprise`, which are only installed in `latest`, and it expects a
+`discord_credentials.txt` file in the working directory (read by `get_apobj()` at
+the start of `main_slurm.py`'s `__main__` block, before argument parsing).
+
+The tasks always run the code currently in this repository (HEAD). To run the
+code from a paper tag, extract the tag into a separate directory and call the
+scripts directly with the `legacy` environment, as described in
+[Reproducing the paper](#reproducing-the-paper).
+
+A few notes on the environments:
+
+- Supported platforms are `osx-arm64`, `linux-64` and `osx-64`. Running on a
+  different platform requires editing `platforms` in `pixi.toml` and re-locking.
+- `setuptools` is pinned below version 81 because `woodwork` imports
+  `pkg_resources` at import time, and newer setuptools no longer ships it.
+- `results/` is not versioned, and neither are the data lake contents and the
+  prepared metadata in `data/` (only the base tables in `data/source_tables/`
+  are in the repository).
+- Lazo is not managed by pixi: `lazo-index-service` is installed as a client,
+  but it needs a separate Lazo server running, at `localhost:15449` by default.
+
+The pre-pixi environment files (`environment.yaml`, `requirements.txt`,
+`requirements-torch.txt`, `uv.lock`) have been moved to `legacy/` for reference;
+see `legacy/README.md`.
+
+### Known limitations of `latest`
+
+- `pandas` is pinned below 3 for now. woodwork 0.31 / featuretools 1.31 (the
+  latest releases) do not support pandas 3, which breaks the `dfs` aggregation.
+  The pin can be lifted once woodwork supports pandas 3.
+- MinHash index pickles built with `legacy` (datasketch 1.5.9, `legacy`
+  permutation scheme) cannot be queried in `latest`: datasketch 2.x defaults to
+  the `affine32` scheme, and comparing the two raises `ValueError: Cannot compute
+  Jaccard given MinHash with different permutation schemes`. Rebuild the indices
+  with `latest`; they use different hash values, so they select slightly
+  different approximate candidates than the `legacy` indices.
+- `config/evaluation/general/config-binary.toml` sets `chosen_model = ["linear"]`,
+  which is not one of the `SUPPORTED_MODELS` in `src/utils/constants.py`; change
+  it (e.g. to `catboost`) before running that config.
+- Lazo and Starmie are not managed by pixi. `lazo-index-service` is only a client
+  and needs a running Lazo server; Starmie runs from its fork outside this
+  repository.
+
+## Reproducing the paper
+The `legacy` environment reproduces the VLDB version of the paper (git tag
+`vldb_revision`) and only works with the code from that tag. HEAD needs the newer
+pins: it imports `skrub` and `pytabkit`, which `legacy` does not contain, and it
+uses scikit-learn functions that do not exist in the pinned version 1.2.2.
+Running HEAD with `pixi run -e legacy` therefore fails.
+
+The `tmlr-submission` tag is **not** covered by a pinned environment yet: it needs
+scikit-learn >= 1.4, `pytabkit`, `torch`, `skrub`, `submitit`, `apprise` and
+`scikit-posthocs`. `legacy/requirements-torch.txt` records the freeze used for
+those neural-network runs (pandas 2.2.2, numpy 1.26.4, scikit-learn 1.5.1,
+pyarrow 17, pytabkit 0.0.1, torch 2.4.1, polars-lts-cpu 0.20.5), but there is no
+pixi environment that reproduces it.
+
+To get a copy of a tag without touching your working tree, use a git worktree and
+copy the pixi files into it:
+```
+git worktree add ../rmp-vldb vldb_revision
+cp pixi.toml pixi.lock ../rmp-vldb/
+cd ../rmp-vldb
+pixi install -e legacy
+pixi run -e legacy run -- --input_path config/evaluation/general/config-binary.toml
+```
+The copied `pixi.toml` and `pixi.lock` stay untracked. Since `data/` and
+`results/` are not versioned, the worktree only contains the base tables: the
+data lake, the metadata and the query results have to be prepared again (or
+copied in). At the tags, the preparation scripts still live in the repository
+root, so run them directly, e.g.
+`pixi run -e legacy python metadata_creation.py PATH_DATA_FOLDER`.
+
+Calling the scripts in the worktree with the manifest from the main checkout also
+works, as long as you name the script yourself:
+```
+pixi run --manifest-path ../retrieve-merge-predict/pixi.toml -e legacy python main.py --input_path config/evaluation/general/config-binary.toml
+```
+Do not use the named tasks this way: a raw `python` command runs in your current
+(tag) directory and picks the tag's files, but a named task runs in the directory
+that holds the manifest, so `pixi run --manifest-path ... -e legacy run` would
+execute HEAD's `main.py` with HEAD's `src/`.
 
 # Downloading YADL
 It is possible to download YADL from [the zenodo repository](https://zenodo.org/records/12607873) 
@@ -94,8 +211,8 @@ Given a data lake version to evaluate, the first step is preparing a metadata fi
 for each table in the data lake. This
 metadata is used in all steps of the pipeline.
 
-The script `prepare_metadata.py`is used to generate the files for a given data lake 
-case.
+The script `scripts/preparation/metadata_creation.py` is used to generate the
+files for a given data lake case.
 
 **NOTE:** This scripts assumes that all tables are saved in `.parquet` format, and 
 will raise an error if it finds no `.parquet`
@@ -104,9 +221,10 @@ script.
 
 Use the command:
 ```
-python prepare_metadata.py PATH_DATA_FOLDER
+pixi run -e latest create-metadata -- PATH_DATA_FOLDER
 ```
-where `PATH_DATA_FOLDER` is the root path of the data lake. The stem of 
+where `PATH_DATA_FOLDER` is the root path of the data lake. This is equivalent to
+`PYTHONPATH=. python scripts/preparation/metadata_creation.py PATH_DATA_FOLDER`. The stem of 
 `PATH_DATA_FOLDER` 
 will be used as identifier for
 the data lake throughout the program (e.g., for `data/binary_update`, the data lake 
@@ -137,19 +255,20 @@ all available
 CPU cores will be used.
 
 ```sh
-python prepare_retrieval_methods.py [--repeats REPEATS] config_file
+pixi run -e latest prepare-retrieval -- [--repeats REPEATS] config_file
 ```
 `config_file` is the path to the configuration file. `repeats` is a parameter 
 that can be
 added to re-run the current configuration `repeats` times (this should be used only 
 for measuring the time required
-for running the indexing operation).
+for running the indexing operation). The plain form is
+`PYTHONPATH=. python scripts/preparation/prepare_retrieval_methods.py [--repeats REPEATS] config_file`.
 
 ### Config files
 Here is a sample configuration for MinHash.
 ```toml
 [["minhash"]]
-data_lake_variant="wordnet_full"
+metadata_dir="data/metadata/wordnet_full"
 num_perm=128
 n_jobs=-1
 ```
@@ -159,13 +278,13 @@ each case `queryt_table-query_column` must be defined independently:
 
 ```toml
 [["exact_matching"]]
-data_dir="data/metadata/wordnet_full"
+metadata_dir="data/metadata/wordnet_full"
 base_table_path="data/source_tables/yadl/company_employees-yadl.parquet"
 query_column="col_to_embed"
 n_jobs=-1
 
 [["exact_matching"]]
-data_dir="data/metadata/open_data_us"
+metadata_dir="data/metadata/open_data_us"
 base_table_path="data/source_tables/housing_prices-open_data.parquet"
 query_column="County"
 n_jobs=-1
@@ -179,8 +298,8 @@ Configuration files whose name start with `prepare` in `config/retrieval/prepare
 
 To prepare the retrieval methods for data lake `binary_update`:
 ```sh
-python prepare_retrieval_methods.py config/retrieval/prepare/prepare-exact_matching-binary_update.toml
-python prepare_retrieval_methods.py config/retrieval/prepare/prepare-minhash-binary_update.toml
+pixi run -e latest prepare-retrieval -- config/retrieval/prepare/prepare-exact_matching-binary_update.toml
+pixi run -e latest prepare-retrieval -- config/retrieval/prepare/prepare-minhash-binary_update.toml
 ```
 This will create the index structures for the different retrieval methods in 
 `data/metadata/_indices/binary_update`.
@@ -205,10 +324,11 @@ query at runtime.
 
 To build the queries for `binary_update`:
 ```sh
-python query_indices.py config/retrieval/query/query-minhash-binary_update.toml
-python query_indices.py config/retrieval/query/query-minhash_hybrid-binary_update.toml
-python query_indices.py config/retrieval/query/query-exact_matching-binary_update.toml
+pixi run -e latest query -- config/retrieval/query/query-minhash-binary_update.toml
+pixi run -e latest query -- config/retrieval/query/query-minhash_hybrid-binary_update.toml
+pixi run -e latest query -- config/retrieval/query/query-exact_matching-binary_update.toml
 ```
+This is equivalent to `python query_indices.py config_file`.
 
 ### Hybrid MinHash
 To use the Hybrid MinHash variant, the `query` configuration file should include the 
@@ -221,15 +341,27 @@ directory `config/evaluation`.
 
 The experiment configurations that tested default parameters are stored in 
 `config/evaluation/general`; experiment configurations
-testing aggregation are in `config/evaluation/aggregation`; additional experiments
- that test specific parameters and scenarios are in `config/evaluation/other`.
+testing aggregation are in `config/evaluation/aggregation`. The tag
+`vldb_revision` also has a `config/evaluation/other` directory with additional
+experiments that test specific parameters and scenarios.
 
 To run experiments with `binary_update`:
 ```sh
-python main.py config/evaluation/general/config-binary.toml
+pixi run -e latest run -- --input_path config/evaluation/general/config-binary.toml
 ```
-# Evaluation of the results and plotting
-Due to the large scale of the experimental campaign, a number of script in the 
-repository are used to check the correctness of the results, and to prepare the 
-final result datasets. 
+This is equivalent to
+`python main.py --input_path config/evaluation/general/config-binary.toml`.
 
+**NOTE:** `chosen_model = ["linear"]` in that file is not one of the
+`SUPPORTED_MODELS` listed in `src/utils/constants.py`, so change it to a
+supported value (e.g. `catboost`) before running it.
+
+# Evaluation of the results and plotting
+Due to the large scale of the experimental campaign, a number of scripts in the 
+repository are used to check the correctness of the results, and to prepare the 
+final result datasets. They read the files in `results/` and are meant to be run
+interactively (they are made of `# %%` cells) rather than from the command line:
+`recheck.py` checks the experiments against `results/master_list.csv`, and
+`results_pivot.py` pivots `results/results_*.parquet` into
+`results/results_pivot_<variable>.csv`. The plotting scripts are in
+`scripts/plotting`.

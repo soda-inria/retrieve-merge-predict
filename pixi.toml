@@ -1,0 +1,153 @@
+# Pixi workspace for the "Retrieve, Merge, Predict" benchmarking code.
+#
+# This file is the single source of truth for the Python environments. It
+# defines two independent environments (no shared solve group, because their
+# pins conflict):
+#
+#   legacy : the paper-era pins (from the files now under `legacy/`). Use this to
+#            reproduce the VLDB results at the git tag `vldb_revision` (polars
+#            0.20.5 era, CatBoost/linear models only). It does NOT include skrub
+#            or pytabkit, which are only imported on HEAD.
+#   latest : current versions of the dependencies on Python 3.12.
+#
+# The `tmlr-submission` tag is NOT covered by a pinned environment here: it needs
+# scikit-learn >= 1.4, pytabkit, torch, skrub, submitit, apprise and
+# scikit-posthocs. See `legacy/requirements-torch.txt` for the freeze those runs
+# used.
+#
+# Run in a given environment with `pixi run -e legacy <task>` or
+# `pixi run -e latest <task>`. Extra CLI arguments are appended to the task
+# command, e.g. `pixi run -e latest run -- --input_path config/evaluation/general/config-binary.toml`.
+
+[workspace]
+name = "retrieve-merge-predict"
+version = "0.5"
+description = "A pipeline for benchmarking table augmentation methods for data lakes."
+authors = ["Riccardo Cappuzzo <riccardo.cappuzzo@inria.fr>"]
+readme = "README.md"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64", "osx-64"]
+
+# ---------------------------------------------------------------------------
+# Tasks (shared default feature, so they are available in both environments).
+# They must be run from the repository root, which is where the scripts import
+# `src.*` from.
+# ---------------------------------------------------------------------------
+[tasks]
+run = { cmd = "python main.py", description = "Run the experiment pipeline from a config file." }
+slurm = { cmd = "python main_slurm.py", description = "Submit experiments to a SLURM cluster with submitit." }
+create-metadata = { cmd = "python scripts/preparation/metadata_creation.py", description = "Build the metadata index for a data lake folder.", env = { PYTHONPATH = "." } }
+prepare-retrieval = { cmd = "python scripts/preparation/prepare_retrieval_methods.py", description = "Prepare retrieval-method indices from a config file.", env = { PYTHONPATH = "." } }
+query = { cmd = "python query_indices.py", description = "Query prepared retrieval indices from a config file." }
+profile-retrieval = { cmd = "python profile_retrieval.py", description = "Profile runtime and peak memory of the retrieval methods." }
+lint = { cmd = "pre-commit run --all-files", description = "Run the pre-commit hooks on all files." }
+
+# ---------------------------------------------------------------------------
+# legacy environment : paper-era pins (Python 3.10), reproducing `vldb_revision`.
+# Source: `legacy/environment.yaml` + `legacy/requirements.txt`.
+# ---------------------------------------------------------------------------
+[feature.legacy.dependencies]
+python = "3.10.*"
+pip = "*"
+# woodwork imports `pkg_resources` at import time; modern pip no longer pulls
+# setuptools in, so add it explicitly.
+setuptools = "<81"
+polars = "==0.20.5"
+pandas = "==1.5.3"
+numpy = "==1.24.3"
+woodwork = "==0.24.0"
+scikit-learn = "==1.2.2"
+scipy = "==1.12.0"
+matplotlib = "==3.7.1"
+seaborn = "==0.12.2"
+gitpython = "==3.1.31"
+catboost = "==1.2"
+tqdm = "==4.65.0"
+jupyter = "*"
+featuretools = "==1.26.0"
+pyarrow = "==12.0"
+pre-commit = "==3.4.0"
+toml = "*"
+
+# On macOS the paper-era conda pins use libarrow/libglog 0.6.0, which needs the
+# `__vector_base_common::__throw_length_error` symbol that libc++ dropped in
+# LLVM 20. Constrain libcxx below 20 so the conda pyarrow 12.0.0 still imports.
+[feature.legacy.target.osx-arm64.dependencies]
+libcxx = "<20"
+
+[feature.legacy.target.osx-64.dependencies]
+libcxx = "<20"
+
+[feature.legacy.pypi-dependencies]
+datasketch = "==1.5.9"
+chardet = "==3.0.4"
+protobuf = "==3.20.3"
+lazo-index-service = "==0.7.0"
+memory-profiler = "==0.61.0"
+clevercsv = "==0.8.2"
+
+# ---------------------------------------------------------------------------
+# latest environment : current versions (Python 3.12).
+# `pytorch` is taken from conda-forge so that `pytabkit` reuses it instead of
+# pulling the ~17 `nvidia-*` CUDA wheels from PyPI. NOTE: the conda-forge
+# `pytorch` here is a CPU build; a CUDA-enabled build may be needed to run on
+# the GPU cluster.
+# ---------------------------------------------------------------------------
+[feature.latest.dependencies]
+python = "3.12.*"
+# woodwork imports `pkg_resources` at import time; modern pip no longer pulls
+# setuptools in, so add it explicitly.
+setuptools = "<81"
+polars = "*"
+# woodwork 0.31 / featuretools 1.31 (the latest releases) are broken with
+# pandas 3.x: pandas 3 no longer caches the `.ww` accessor, so `DataFrame.ww.init`
+# does not persist and featuretools raises WoodworkNotInitError during `dfs`.
+# There is no newer woodwork/featuretools release with pandas 3 support yet, so
+# keep pandas on 2.x for now. Lift this once woodwork supports pandas 3.
+pandas = "<3"
+numpy = "*"
+scikit-learn = "*"
+scipy = "*"
+matplotlib-base = "*"
+seaborn = "*"
+gitpython = "*"
+# 1.2.7+ provides the "cpu" variant built against numpy 2 (the older 1.2.5
+# build is a numpy-1 ABI build and crashes at import with numpy 2.x). On osx this
+# resolves to a cpu build; on linux-64 a plain `>=1.2.7` picks a `cuda129` build
+# (its only CUDA constraint is `__cuda >=12`), so linux is restricted to the cpu
+# build below.
+catboost = ">=1.2.7"
+tqdm = "*"
+toml = "*"
+joblib = "*"
+datasketch = "*"
+memory_profiler = "*"
+pyarrow = "*"
+skrub = "*"
+woodwork = "*"
+featuretools = "*"
+jupyterlab = "*"
+pre-commit = "*"
+pytorch = "*"
+# Needed by pytabkit's ResNet backend (sklearn_interfaces.Resnet_*).
+skorch = "*"
+
+[feature.latest.target.linux-64.dependencies]
+# Force a cpu catboost build on linux-64 (a plain >=1.2.7 picks a cuda129 build).
+catboost = { version = ">=1.2.7", build = "*cpu*" }
+
+[feature.latest.pypi-dependencies]
+pytabkit = "*"
+lazo-index-service = "*"
+clevercsv = "*"
+submitit = "*"
+apprise = "*"
+scikit-posthocs = "*"
+
+# ---------------------------------------------------------------------------
+# Environments. Each lists only its own feature, so the two sets of pins are
+# solved independently; the default feature (tasks) is inherited by both.
+# ---------------------------------------------------------------------------
+[environments]
+legacy = { features = ["legacy"] }
+latest = { features = ["latest"] }

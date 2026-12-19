@@ -33,7 +33,7 @@ def cast_features(table: pl.DataFrame):
     for col in table.columns:
         try:
             table = table.with_columns(pl.col(col).cast(pl.Float64))
-        except pl.ComputeError:
+        except (pl.exceptions.ComputeError, pl.exceptions.InvalidOperationError):
             table = table.with_columns(pl.col(col).cast(pl.Utf8))
     return table
 
@@ -87,7 +87,7 @@ def prepare_dfs_table(
 
     # DFS does not support joining on columns that include duplicated values.
     left_table_dedup = left_table.unique(left_on).to_pandas()
-    right_table = right_table.with_row_count("index").to_pandas()
+    right_table = right_table.with_row_index("index").to_pandas()
 
     es = ft.EntitySet()
     left_types = get_logical_types(left_table_dedup)
@@ -156,7 +156,9 @@ def execute_join_with_aggregation(
             )
 
     # TODO: this will probably break when right_on contains more than one column, but I don't care for now
-    right_table = right_table.filter(pl.col(right_on).is_in(left_table[left_on]))
+    right_table = right_table.filter(
+        pl.col(right_on).is_in(left_table[left_on].to_series().implode())
+    )
 
     if aggregation == "dfs":
         merged = prepare_dfs_table(
@@ -380,7 +382,7 @@ def aggregate_mean(target_table, aggr_columns):
     Returns:
         pl.DataFrame: Deduplicated dataframe.
     """
-    df_dedup = target_table.groupby(aggr_columns).agg(
+    df_dedup = target_table.group_by(aggr_columns).agg(
         cs.string().mode().sort(descending=True).first(), cs.numeric().mean()
     )
     return df_dedup
