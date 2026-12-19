@@ -132,7 +132,9 @@ def prepare_dfs_table(
     right = pl.from_pandas(new_df[feat_columns].reset_index()).with_columns(
         pl.col(left_on).cast(str)
     )
-    augmented_table = left_table.join(right, how="left", on=left_on)
+    augmented_table = left_table.join(
+        right, how="left", on=left_on, maintain_order="left"
+    )
 
     return augmented_table
 
@@ -288,7 +290,14 @@ def execute_join(
             raise KeyError("Columns in `on` were not found.")
 
         joined_table = (
-            left_table.lazy().join(right_table.lazy(), on=on, how=how).collect()
+            left_table.lazy()
+            .join(
+                right_table.lazy(),
+                on=on,
+                how=how,
+                maintain_order="left",
+            )
+            .collect()
         )
 
     elif left_on is not None and right_on is not None:
@@ -306,6 +315,10 @@ def execute_join(
                 right_on=right_on,
                 how=how,
                 suffix=suffix,
+                # NOTE: polars >= 1.0 does not preserve the left row order on joins
+                # by default. The pipeline passes `y` separately from `X`, so the
+                # joined features must stay aligned with the original rows.
+                maintain_order="left",
             )
             .collect()
         )

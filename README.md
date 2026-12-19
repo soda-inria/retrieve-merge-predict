@@ -86,6 +86,14 @@ repository. There is no automatic default environment: bare `pixi install` or
 | `legacy` | The paper-era pins (Python 3.10, pandas 1.5.3, polars 0.20.5, ...). Does not include `skrub` or `pytabkit`. | Reproducing the VLDB results at the git tag `vldb_revision` (CatBoost and linear models only). |
 | `tmlr` | The TMLR freeze (Python 3.10, pandas 2.2.2, scikit-learn 1.5.1, torch 2.4.1, pytabkit 0.0.1, ...). | Reproducing the neural-network runs at the git tag `tmlr-submission` (CatBoost, linear, RealMLP and ResNet models). Only on `osx-arm64` and `linux-64`. |
 
+`latest` has been run end to end on the `binary_update` data lake. Results were
+checked against the published ones for CatBoost (exact matching and MinHash,
+full join and stepwise greedy): medians of 3 folds within about 0.02 R2 on two
+base tables. The row order of the join result matters for this comparison;
+`src/utils/joining.py` therefore passes `maintain_order="left"` on the joins that
+build the augmented table (polars 1.x and later do not keep the left row order
+by default, and the target is held separately from the joined features).
+
 Install the environment you need:
 ```
 pixi install -e latest
@@ -152,9 +160,27 @@ see `legacy/README.md`.
   Jaccard given MinHash with different permutation schemes`. Rebuild the indices
   with `latest`; they use different hash values, so they select slightly
   different approximate candidates than the `legacy` indices.
-- `config/evaluation/general/config-binary.toml` sets `chosen_model = ["linear"]`,
-  which is not one of the `SUPPORTED_MODELS` in `src/utils/constants.py`; change
-  it (e.g. to `catboost`) before running that config.
+- `config/evaluation/general/config-binary.toml` and
+  `config-vldb-new_tables-*.toml` set `chosen_model = ["linear"]`, which is not
+  one of the `SUPPORTED_MODELS` in `src/utils/constants.py`; change it (e.g. to
+  `catboost`) before running those configs.
+- `chosen_model = "ridgecv"` at HEAD does not reproduce the paper's `linear`
+  baseline: `BaseJoinSelector.build_linear` uses `RidgeCV`, not
+  `LinearRegression`. With HEAD's preprocessing (TableVectorizer:
+  high-cardinality one-hot + PCA, numeric StandardScaler), RidgeCV scored about
+  -0.35 and plain LinearRegression about 0 on the same 30-candidate join, versus
+  0.19 for the paper's OneHotEncoder + LinearRegression. RidgeCV is also
+  numerically unstable on wide joins (R2 down to -1e7 with `full_join` and
+  `highest_containment` in the `tmlr` environment).
+- Evaluation takes minutes per fold: about 25-115 s per estimator-fold for
+  CatBoost on `binary_update`, and up to ~600 s for one `best_single_join`
+  RealMLP fit on CPU. Most of that is `memory_profiler` spawning a process per
+  call on macOS, plus the per-candidate refits, so the 10-fold, 7-table
+  comparison takes hours.
+- The train/test splits (`GroupShuffleSplit` in `src/methods/evaluation.py`) are
+  not seeded, so reruns produce different folds.
+- `main.py` forces `POLARS_MAX_THREADS=32`, which oversubscribes the cores when
+  several processes run at once; set it to a smaller value when sharding runs.
 - Lazo and Starmie are not managed by pixi. `lazo-index-service` is only a client
   and needs a running Lazo server; Starmie runs from its fork outside this
   repository.
