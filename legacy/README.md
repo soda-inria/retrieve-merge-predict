@@ -11,9 +11,8 @@ repository; see the "Installing the requirements" section of the main `README.md
   pixi environment, which reproduces the git tag `vldb_revision`.
 - `requirements-torch.txt`: the full freeze used for the TMLR neural-network runs
   (pandas 2.2.2, numpy 1.26.4, scikit-learn 1.5.1, pyarrow 17, pytabkit 0.0.1,
-  torch 2.4.1, polars-lts-cpu 0.20.5). The `tmlr-submission` tag is **not**
-  reproduced by any pixi environment yet; this file is kept only as a record of
-  what those runs used.
+  torch 2.4.1, polars-lts-cpu 0.20.5). It is mirrored by the `tmlr` pixi
+  environment, which reproduces the git tag `tmlr-submission`.
 - `uv.lock`: the `uv` resolution of the HEAD dependencies from just before the
   pixi migration (pandas 1.5.3, polars-lts-cpu, torch, and the HEAD-only
   packages skrub and pytabkit). Kept for reference; do not use it to install.

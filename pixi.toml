@@ -1,7 +1,7 @@
 # Pixi workspace for the "Retrieve, Merge, Predict" benchmarking code.
 #
 # This file is the single source of truth for the Python environments. It
-# defines two independent environments (no shared solve group, because their
+# defines three independent environments (no shared solve group, because their
 # pins conflict):
 #
 #   legacy : the paper-era pins (from the files now under `legacy/`). Use this to
@@ -9,15 +9,16 @@
 #            0.20.5 era, CatBoost/linear models only). It does NOT include skrub
 #            or pytabkit, which are only imported on HEAD.
 #   latest : current versions of the dependencies on Python 3.12.
+#   tmlr   : the freeze in `legacy/requirements-torch.txt` (Python 3.10, torch
+#            2.4.1, pytabkit 0.0.1, scikit-learn 1.5.1, pandas 2.2.2, ...). Use
+#            this to reproduce the neural-network runs (RealMLP, ResNet) at the
+#            git tag `tmlr-submission`. It is limited to osx-arm64 and linux-64
+#            because torch 2.4.1 has no osx-64 build.
 #
-# The `tmlr-submission` tag is NOT covered by a pinned environment here: it needs
-# scikit-learn >= 1.4, pytabkit, torch, skrub, submitit, apprise and
-# scikit-posthocs. See `legacy/requirements-torch.txt` for the freeze those runs
-# used.
-#
-# Run in a given environment with `pixi run -e legacy <task>` or
-# `pixi run -e latest <task>`. Extra CLI arguments are appended to the task
-# command, e.g. `pixi run -e latest run -- --input_path config/evaluation/general/config-binary.toml`.
+# Run in a given environment with `pixi run -e legacy <task>`,
+# `pixi run -e latest <task>` or `pixi run -e tmlr <task>`. Extra CLI arguments
+# are appended to the task command, e.g.
+# `pixi run -e latest run -- --input_path config/evaluation/general/config-binary.toml`.
 
 [workspace]
 name = "retrieve-merge-predict"
@@ -29,7 +30,7 @@ channels = ["conda-forge"]
 platforms = ["osx-arm64", "linux-64", "osx-64"]
 
 # ---------------------------------------------------------------------------
-# Tasks (shared default feature, so they are available in both environments).
+# Tasks (shared default feature, so they are available in all environments).
 # They must be run from the repository root, which is where the scripts import
 # `src.*` from.
 # ---------------------------------------------------------------------------
@@ -145,9 +146,100 @@ apprise = "*"
 scikit-posthocs = "*"
 
 # ---------------------------------------------------------------------------
-# Environments. Each lists only its own feature, so the two sets of pins are
-# solved independently; the default feature (tasks) is inherited by both.
+# tmlr environment : the freeze used for the neural-network runs of the TMLR
+# paper. Source: `legacy/requirements-torch.txt` (Python 3.10). Use this to
+# reproduce the git tag `tmlr-submission` (CatBoost, linear, RealMLP and ResNet
+# models).
+#
+# The frozen versions are pinned for the packages with a direct role in the
+# tag's code (and for a few of pytabkit's backends, see below). The rest of the
+# freeze (certifi, the jupyter stack, the build tools and most of
+# pytabkit's optional backends) is left to the solver. Deviations from the
+# freeze:
+#   - `polars` 0.20.5 from conda-forge instead of the pypi `polars-lts-cpu`
+#     wheel: both install the `polars` module, and the conda build targets a
+#     generic CPU baseline (no AVX-512), which is what `lts-cpu` is for.
+#   - `pytorch-lightning` 2.4.0 and `torchmetrics` 1.4.1 come from PyPI, because
+#     conda-forge has no torchmetrics 1.4.1 (only 1.4.0/1.4.2) and its
+#     pytorch-lightning build would force the conda torchmetrics.
+#   - `skrub`, `submitit`, `apprise` and `scikit-posthocs` are not in the freeze.
+#     The tag imports `tabular_learner` and the old
+#     `TableVectorizer(low_cardinality=..., high_cardinality=..., numeric=...)`
+#     API, which skrub 0.5.2 still provides.
+#   - woodwork 0.24.0 / featuretools 1.26.0 are left out: both require pandas
+#     <2, so they cannot coexist with the frozen pandas 2.2.2 (the original
+#     environment can only have had them via `--no-deps`). The tag imports them
+#     lazily, only for the `dfs` aggregation, which none of the TMLR evaluation
+#     configs use (they all set `aggregation = "first"`). Use `legacy` for the
+#     `dfs` aggregation path.
+#
+# `pytorch` is taken from conda-forge (CPU build) so that `pytabkit` reuses it
+# instead of pulling ~17 `nvidia-*` CUDA wheels from PyPI. A CUDA-enabled build
+# may be needed to run on the GPU cluster.
+# ---------------------------------------------------------------------------
+[feature.tmlr]
+platforms = ["osx-arm64", "linux-64"]
+
+[feature.tmlr.dependencies]
+python = "3.10.*"
+pip = "*"
+numpy = "==1.26.4"
+pandas = "==2.2.2"
+scipy = "==1.12.0"
+scikit-learn = "==1.5.1"
+polars = "==0.20.5"
+pyarrow = "==17.0.0"
+catboost = "==1.2"
+matplotlib-base = "==3.7.1"
+seaborn = "==0.12.2"
+gitpython = "==3.1.31"
+tqdm = "==4.65.0"
+toml = "==0.10.2"
+joblib = "==1.4.2"
+memory_profiler = "==0.61.0"
+# CPU torch 2.4.1 from conda-forge, reused by pytabkit (see above).
+pytorch = "==2.4.1"
+# Needed by pytabkit's ResNet backend (sklearn_interfaces.Resnet_*).
+skorch = "==1.0.0"
+# pytabkit requires lightgbm>=4.1 and xgboost>=2.0. Take the frozen versions
+# from conda-forge as CPU builds: the PyPI xgboost 3.x wheel drags in the large
+# `nvidia-nccl-cu12` CUDA wheel on linux-64.
+xgboost = { version = "==2.1.1", build = "*cpu*" }
+lightgbm = { version = "==4.5.0", build = "*cpu*" }
+# smac (a pytabkit dependency) requires pyrfr, whose PyPI sdist has to be
+# compiled with swig; use the conda-forge binary of the frozen version instead.
+pyrfr = "==0.9.0"
+# For the shared `lint` task (frozen version).
+pre-commit = "==3.4.0"
+
+[feature.tmlr.pypi-dependencies]
+# The NN stack: the versions the freeze records. pytorch-lightning is installed
+# from PyPI so that its torchmetrics dependency is the frozen 1.4.1.
+pytorch-lightning = "==2.4.0"
+torchmetrics = "==1.4.1"
+pytabkit = "==0.0.1"
+# Not in the freeze, but imported by `src/methods/join_selectors.py` of the tag.
+skrub = "==0.5.2"
+lazo-index-service = "==0.7.0"
+# lazo-index-service (0.7.0) has no dependencies in its metadata; the freeze
+# pins these two (protobuf must stay on 3.x, its generated code uses the old
+# protobuf API).
+grpcio = "==1.66.1"
+protobuf = "==3.20.3"
+datasketch = "==1.5.9"
+clevercsv = "==0.8.2"
+chardet = "==3.0.4"
+# Not in the freeze (only needed by the SLURM entry point and one plotting
+# script), solved to current versions.
+submitit = "*"
+apprise = "*"
+scikit-posthocs = "*"
+
+# ---------------------------------------------------------------------------
+# Environments. Each lists only its own feature, so the three sets of pins are
+# solved independently; the default feature (tasks) is inherited by all.
 # ---------------------------------------------------------------------------
 [environments]
 legacy = { features = ["legacy"] }
 latest = { features = ["latest"] }
+tmlr = { features = ["tmlr"] }

@@ -75,20 +75,22 @@ The Python environments are managed with [pixi](https://pixi.sh). Install pixi
 (e.g. `curl -fsSL https://pixi.sh/install.sh | bash`, see the pixi documentation
 for other platforms), then install the environment you need from the root of this
 repository. There is no automatic default environment: bare `pixi install` or
-`pixi run` target an empty `default` environment, so always pass `-e latest` or
-`-e legacy`.
+`pixi run` target an empty `default` environment, so always pass `-e latest`,
+`-e legacy` or `-e tmlr`.
 
-`pixi.toml` defines two separate environments:
+`pixi.toml` defines three separate environments:
 
 | Environment | Contents | Use it for |
 | --- | --- | --- |
 | `latest` | Current versions of the dependencies on Python 3.12, including `skrub` and `pytabkit`. | Working on HEAD, running new experiments, preparing data lakes. |
 | `legacy` | The paper-era pins (Python 3.10, pandas 1.5.3, polars 0.20.5, ...). Does not include `skrub` or `pytabkit`. | Reproducing the VLDB results at the git tag `vldb_revision` (CatBoost and linear models only). |
+| `tmlr` | The TMLR freeze (Python 3.10, pandas 2.2.2, scikit-learn 1.5.1, torch 2.4.1, pytabkit 0.0.1, ...). | Reproducing the neural-network runs at the git tag `tmlr-submission` (CatBoost, linear, RealMLP and ResNet models). Only on `osx-arm64` and `linux-64`. |
 
 Install the environment you need:
 ```
 pixi install -e latest
 pixi install -e legacy
+pixi install -e tmlr
 ```
 
 Commands are run through pixi with `pixi run -e <env> <command>`. For example:
@@ -110,22 +112,25 @@ Anything after `--` is passed to the script as a command line argument.
 | `profile-retrieval` | `python profile_retrieval.py` | Profile runtime and peak memory of the retrieval methods. |
 | `lint` | `pre-commit run --all-files` | Run the pre-commit hooks on all files. |
 
-The tasks are available in both environments, but `slurm` needs `submitit` and
-`apprise`, which are only installed in `latest`, and it expects a
+The tasks are available in all three environments, but `slurm` needs `submitit`
+and `apprise`, which `legacy` does not install, and it expects a
 `discord_credentials.txt` file in the working directory (read by `get_apobj()` at
 the start of `main_slurm.py`'s `__main__` block, before argument parsing).
 
 The tasks always run the code currently in this repository (HEAD). To run the
 code from a paper tag, extract the tag into a separate directory and call the
-scripts directly with the `legacy` environment, as described in
-[Reproducing the paper](#reproducing-the-paper).
+scripts directly with the matching environment (`legacy` or `tmlr`), as described
+in [Reproducing the paper](#reproducing-the-paper).
 
 A few notes on the environments:
 
-- Supported platforms are `osx-arm64`, `linux-64` and `osx-64`. Running on a
-  different platform requires editing `platforms` in `pixi.toml` and re-locking.
-- `setuptools` is pinned below version 81 because `woodwork` imports
-  `pkg_resources` at import time, and newer setuptools no longer ships it.
+- Supported platforms are `osx-arm64`, `linux-64` and `osx-64`. The `tmlr`
+  environment is only locked for `osx-arm64` and `linux-64`, because torch 2.4.1
+  has no `osx-64` build. Running on a different platform requires editing
+  `platforms` in `pixi.toml` and re-locking.
+- `setuptools` is pinned below version 81 in `legacy` and `latest` because
+  `woodwork` imports `pkg_resources` at import time, and newer setuptools no
+  longer ships it.
 - `results/` is not versioned, and neither are the data lake contents and the
   prepared metadata in `data/` (only the base tables in `data/source_tables/`
   are in the repository).
@@ -154,6 +159,35 @@ see `legacy/README.md`.
   and needs a running Lazo server; Starmie runs from its fork outside this
   repository.
 
+### Known limitations of `tmlr`
+
+- `woodwork` and `featuretools` are not installed. The frozen versions (woodwork
+  0.24.0, featuretools 1.26.0) require pandas < 2 and cannot be installed next to
+  the frozen pandas 2.2.2; the TMLR environment can only have had them via
+  `--no-deps`. The tag imports them lazily, only for the `dfs` aggregation, which
+  none of the TMLR evaluation configs use (they all set `aggregation = "first"`).
+  Use `legacy` for the `dfs` aggregation.
+- The freeze is only pinned for the packages with a direct role in the tag's
+  code. `pytabkit`'s own optional backends (`dask`, `smac`, `hyperopt`, ...)
+  resolve to newer versions than the freeze. They do not affect the RealMLP and
+  ResNet runs.
+- `pytorch` is a CPU build from conda-forge. `torch.cuda.is_available()` is
+  therefore false: running on the GPU cluster needs a CUDA-enabled build.
+- `datasketch` is pinned to 1.5.9, as in the freeze, so MinHash indices are
+  compatible with the paper's index pickles (the same caveat as `legacy`: they
+  cannot be queried with `latest`).
+- The tag's `top_k_full_join` estimator is broken:
+  `src/methods/evaluation.py` refers to an undefined `TopKFullJoin` class. All the
+  TMLR evaluation configs disable it (`top_k_full_join.active = false`); use
+  `full_join` instead.
+- The tag's plotting scripts were written against the TMLR run outputs, which use
+  different file names than the `results/` folder of this repository. Of the
+  scripts that read `results/overall/*.parquet`, `plot_time_breakdown.py` runs;
+  `plot_retrieval_time.py` expects `wordnet-10k_first.parquet` (this repository
+  has `wordnet_10k-first.parquet`) and reads a `query_logging.txt` that mixes int
+  and float values, and `build_master_list.py` needs a `results/logs/` folder
+  (not versioned). These are data-layout problems, not environment problems.
+
 ## Reproducing the paper
 The `legacy` environment reproduces the VLDB version of the paper (git tag
 `vldb_revision`) and only works with the code from that tag. HEAD needs the newer
@@ -161,12 +195,15 @@ pins: it imports `skrub` and `pytabkit`, which `legacy` does not contain, and it
 uses scikit-learn functions that do not exist in the pinned version 1.2.2.
 Running HEAD with `pixi run -e legacy` therefore fails.
 
-The `tmlr-submission` tag is **not** covered by a pinned environment yet: it needs
-scikit-learn >= 1.4, `pytabkit`, `torch`, `skrub`, `submitit`, `apprise` and
-`scikit-posthocs`. `legacy/requirements-torch.txt` records the freeze used for
-those neural-network runs (pandas 2.2.2, numpy 1.26.4, scikit-learn 1.5.1,
-pyarrow 17, pytabkit 0.0.1, torch 2.4.1, polars-lts-cpu 0.20.5), but there is no
-pixi environment that reproduces it.
+The `tmlr` environment reproduces the neural-network runs of the TMLR paper (git
+tag `tmlr-submission`). It is built from `legacy/requirements-torch.txt`, the
+freeze recorded for those runs (pandas 2.2.2, numpy 1.26.4, scikit-learn 1.5.1,
+pyarrow 17, pytabkit 0.0.1, torch 2.4.1, polars 0.20.5). The freeze was made on
+Python 3.10: it contains `exceptiongroup` and `tomli` (only needed before Python
+3.11), `async-timeout` and the `3.10` pins of `environment.yaml`, and packages
+such as IPython 8.27 that already require Python >= 3.10. Like `legacy`, `tmlr`
+only works with the code from that tag; it cannot run HEAD (HEAD uses the polars 2
+API). It is only available for `osx-arm64` and `linux-64`.
 
 To get a copy of a tag without touching your working tree, use a git worktree and
 copy the pixi files into it:
@@ -193,6 +230,23 @@ Do not use the named tasks this way: a raw `python` command runs in your current
 (tag) directory and picks the tag's files, but a named task runs in the directory
 that holds the manifest, so `pixi run --manifest-path ... -e legacy run` would
 execute HEAD's `main.py` with HEAD's `src/`.
+
+The same recipe reproduces the TMLR neural-network runs, with the `tmlr`
+environment and the `tmlr-submission` tag:
+```
+git worktree add ../rmp-tmlr tmlr-submission
+cp pixi.toml pixi.lock ../rmp-tmlr/
+cd ../rmp-tmlr
+pixi install -e tmlr
+pixi run -e tmlr python metadata_creation.py PATH_DATA_FOLDER
+pixi run -e tmlr python prepare_retrieval_methods.py config/retrieval/prepare/prepare-exact_matching-open_data.toml
+pixi run -e tmlr python query_indices.py config/retrieval/query/query-exact_matching-open_data.toml
+pixi run -e tmlr python main.py --input_path config/evaluation/general/config-open_data-regression.toml
+```
+or, without copying the pixi files, from the extracted tag:
+```
+pixi run --manifest-path ../retrieve-merge-predict/pixi.toml -e tmlr python main.py --input_path config/evaluation/general/config-open_data-regression.toml
+```
 
 # Downloading YADL
 It is possible to download YADL from [the zenodo repository](https://zenodo.org/records/12607873) 
