@@ -159,7 +159,9 @@ def test_group_stats(
     ):
         _, cnd_md, left_on, right_on = cand.get_join_information()
         this_cand = pl.read_parquet(cnd_md["full_path"])
-        cand_table = this_cand.filter(pl.col(right_on).is_in(base_table[left_on]))
+        cand_table = this_cand.filter(
+            pl.col(right_on).is_in(base_table[left_on].to_series().implode())
+        )
         cat_cols = cand_table.select(cs.string()).columns
         cat_cols = [_ for _ in cat_cols if _ not in right_on]
 

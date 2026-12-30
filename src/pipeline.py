@@ -7,7 +7,7 @@ from pathlib import Path
 # import git
 import polars as pl
 
-print(f"polars pool size: {pl.threadpool_size()}")
+print(f"polars pool size: {pl.thread_pool_size()}")
 import subprocess
 
 import polars.selectors as cs

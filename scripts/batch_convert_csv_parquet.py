@@ -104,9 +104,9 @@ def convert_csv_to_parquet(table_path, dir_in, dir_out):
         df.columns = [f"c_{c_idx}_" + _.strip() for c_idx, _ in enumerate(df.columns)]
         os.makedirs(dest_path.parent, exist_ok=True)
         destination_path = Path(dir_out, dest_path).with_suffix(".parquet")
-        df.with_columns(cs.string().str.strip()).write_parquet(destination_path)
+        df.with_columns(cs.string().str.strip_chars()).write_parquet(destination_path)
         return None
-    except (pl.ComputeError, ValueError):
+    except (pl.exceptions.ComputeError, ValueError):
         # logging.error("Conversion failed: Table %s" % table_path)
         return dest_path
 
@@ -174,7 +174,7 @@ def convert_in_batch(
                 df.write_csv(destination_path)
             else:
                 raise NotImplementedError
-        except pl.ComputeError:
+        except pl.exceptions.ComputeError:
             logging.error("Failed: {}".format(ff))
 
 

@@ -473,7 +473,7 @@ def prepare_case_subplot(
         data = (
             df.with_columns(
                 pl.col(grouping_dimension)
-                .map_elements(order_mapping.index)
+                .map_elements(order_mapping.index, return_dtype=pl.Int64)
                 .alias("order")
             )
             .sort("order", descending=True)
@@ -797,7 +797,7 @@ def prepare_grouped_stacked_barplot_time(
             pl.col("time_model_predict").mean(),
             pl.col("time_join_predict").mean(),
         )
-        .melt(id_vars=[first_var, second_var])
+        .unpivot(index=[first_var, second_var])
         .sort(first_var, second_var)
     )
 
@@ -806,10 +806,10 @@ def prepare_grouped_stacked_barplot_time(
     sv_c = second_var + "_c"
     treated = (
         df_prepare.join(
-            df_prepare.select(pl.col(first_var).unique()).with_row_count(name=fv_c),
+            df_prepare.select(pl.col(first_var).unique()).with_row_index(name=fv_c),
             on=first_var,
         ).join(
-            df_prepare.select(pl.col(second_var).unique()).with_row_count(name=sv_c),
+            df_prepare.select(pl.col(second_var).unique()).with_row_index(name=sv_c),
             on=second_var,
         )
     ).sort(fv_c, sv_c)
@@ -819,7 +819,7 @@ def prepare_grouped_stacked_barplot_time(
     for _, gr in treated.group_by((first_var, second_var)):
         new_g = (
             gr.sort("variable")
-            .with_columns(pl.col("value").cumsum().alias("csum"))
+            .with_columns(pl.col("value").cum_sum().alias("csum"))
             .with_columns(
                 pl.col("csum").alias("bottom").shift(1).fill_null(0),
             )

@@ -109,7 +109,7 @@ class MinHashIndex:
             uniques = df[col].drop_nulls().unique().cast(str)
             for u in uniques:
                 m.update(u.encode("utf8"))
-            lean_m = LeanMinHash(seed=m.seed, hashvalues=m.hashvalues)
+            lean_m = LeanMinHash(m)
             minhashes[key] = (lean_m, len(uniques))
         return minhashes
 
@@ -502,7 +502,7 @@ class CountVectorizerIndex:
             self.base_table = pl.read_parquet(base_table_path)
             self.query_column = query_column
             if query_column not in self.base_table.columns:
-                raise pl.ColumnNotFoundError
+                raise pl.exceptions.ColumnNotFoundError
             self.binary = binary
             self.count_vectorizer = CountVectorizer(
                 token_pattern=r"(?u)([^|]*)[|]{4}", binary=binary
@@ -630,7 +630,7 @@ class ExactMatchingIndex:
             self.base_table = pl.read_parquet(base_table_path)
             self.query_column = query_column
             if query_column not in self.base_table.columns:
-                raise pl.ColumnNotFoundError
+                raise pl.exceptions.ColumnNotFoundError
             self.n_jobs = n_jobs
             self.unique_base_table = set(
                 self.base_table[query_column].unique().to_list()
@@ -654,7 +654,7 @@ class ExactMatchingIndex:
         """
         try:
             unique_keys = df[key_cols].unique()
-        except pl.DuplicateError:
+        except pl.exceptions.DuplicateError:
             # Raise exception if a column name is duplicated
             unique_keys = None
 
@@ -712,7 +712,7 @@ class ExactMatchingIndex:
         )
         df_overlap = (
             df_overlap.with_columns(
-                pl.col("key").list.to_struct().struct.rename_fields(["hash", "col"])
+                pl.col("key").list.to_struct(fields=["hash", "col"])
             )
             .unnest("key")
             .sort("containment", descending=True)
@@ -906,9 +906,9 @@ class StarmieWrapper:
             if Path(import_path).exists():
                 import_df = pl.read_parquet(import_path)
                 import_df = import_df.with_columns(
-                    pl.col("join_columns")
-                    .list.to_struct()
-                    .struct.rename_fields(["left_on", "right_on"])
+                    pl.col("join_columns").list.to_struct(
+                        fields=["left_on", "right_on"]
+                    )
                 ).unnest("join_columns")
                 self.ranking = import_df.clone()
                 self.base_table_path = Path(base_table_path)

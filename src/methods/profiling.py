@@ -66,7 +66,7 @@ def find_unique_keys(df, key_cols):
     """
     try:
         unique_keys = df[key_cols].unique()
-    except pl.DuplicateError:
+    except pl.exceptions.DuplicateError:
         # Raise exception if a column name is duplicated
         unique_keys = None
 
@@ -315,7 +315,7 @@ def measure_exact_overlap(df_base, mdata_path, n_jobs=1):
         {"key": list(overlap_dict.keys()), "overlap": list(overlap_dict.values())}
     )
     df_overlap = df_overlap.with_columns(
-        pl.col("key").list.to_struct().struct.rename_fields(["hash", "col"])
+        pl.col("key").list.to_struct(fields=["hash", "col"])
     ).unnest("key")
     df_overlap = df_overlap.sort("overlap", descending=True)
 
