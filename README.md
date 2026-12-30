@@ -1,6 +1,6 @@
 # Retrieve, Merge, Predict: Augmenting Tables with Data Lakes
 
-This repository contains the code of a benchmark for **table augmentation**: given a small table with a column to predict, it searches a large collection of tables for useful extra columns, joins them to the small table, and measures whether prediction improves. The large collection is a **data lake** and the small table is a **base table**; joining lake columns onto the base table adds **features** that a model can use. The code is the one behind the paper *Retrieve, Merge, Predict: Augmenting Tables with Data Lakes* (submitted to TMLR); it is for people who want to run that benchmark, reproduce parts of it, or test their own retrieval and join methods on a data lake.
+This repository contains the code of a benchmark for **table augmentation**: given a small table with a column to predict, it searches a large collection of tables for useful extra columns, joins them to the small table, and measures whether prediction improves. The large collection is a **data lake** and the small table is a **base table**; joining lake columns onto the base table adds **features** that a model can use. The code is the one behind the paper *Retrieve, Merge, Predict: Augmenting Tables with Data Lakes* (published in TMLR, available [here](https://doi.org/10.48550/arXiv.2402.06282)); it is for people who want to run that benchmark, reproduce parts of it, or test their own retrieval and join methods on a data lake.
 
 If you have five minutes, go to [Quick start](#quick-start): it runs the whole pipeline on a small example data lake. All technical terms are defined in [Key terms](#key-terms).
 
@@ -13,7 +13,7 @@ What changed, and what was checked, compared with the TMLR paper:
 - **Code.** Between the paper's tag (`tmlr-submission`) and the current code there is no change to models, selectors, preprocessing, hyperparameters or random seeds. The only behaviour-changing source edit is `maintain_order="left"` on the joins that build the augmented table. It is needed on polars 1.0 and later to keep the joined rows aligned with the target; on the tag's polars 0.20.5 it has no effect. The other source changes only adapt calls to newer library APIs.
 - **Libraries.** The `latest` environment (used for the current code) has newer libraries than the paper: polars 2.2, pandas 2.3, scikit-learn 1.10, skrub 0.12, datasketch 2.0, CatBoost 1.2.10. MinHash (an approximate search method) selects slightly different candidates under datasketch 2, and MinHash indices built with datasketch 1.x cannot be queried with datasketch 2. The `tmlr` environment keeps the paper's versions.
 - **Checks on the small lake.** On `binary_update`, with 2 base tables and 2-3 folds, CatBoost was compared with the published 10-fold results: 17 of 20 (table x retrieval method x selector) cells fell inside the published min-max range, 2 more were within 0.001 of it, and 12 of 20 inside the interquartile range. One cell was clearly outside: Company Employees, MinHash, highest containment, -0.003 against a published median of 0.054. Most medians were within 0.02 R2 of the published median; two were 0.03 and 0.04 away.
-- **RidgeCV.** The published `full_join` values are often hugely negative, and so are ours. This instability is also in the paper's data and is acknowledged in the paper's appendix; see the [WARNING](#warning-results-will-not-match-the-paper-exactly).
+- **RidgeCV.** The published `full_join` values are often hugely negative, and this is confirmed in the port. This instability is also in the paper's data and is acknowledged in the paper's appendix; see the [WARNING](#warning-results-will-not-match-the-paper-exactly).
 - **Neural models.** RealMLP and ResNet were run on one fold only. Their values are in the same range as the published ones; this is not a thorough check.
 - **Not checked.** The other data lakes, Open Data US, Starmie, Lazo, the `dfs` aggregation, and runtime/memory numbers.
 
@@ -24,10 +24,10 @@ Results obtained with this code may differ from the numbers in the paper, and th
 - **The splits have no seed.** The train/test splits (`GroupShuffleSplit`) are called without a random seed, so the folds are different on every run. Per-run values cannot be reproduced exactly; only distributions can be compared.
 - **Library versions differ.** Even with the same source code, newer libraries change numerical details. MinHash candidate sets shift because datasketch 2 uses a different hash scheme.
 - **MinHash candidates differ.** A different candidate set changes which tables are joined, and therefore the score.
-- **RidgeCV is numerically unstable on wide joins.** It can give extremely negative R2 (down to about -1e7 in our runs). The paper's own data shows the same problem (down to about -1.2e17, and -7e27 in one row), and the paper's appendix acknowledges it.
+- **RidgeCV is numerically unstable on wide joins.** It can give extremely negative R2, in both the paper's runs and the test runs that were executed for the port. In the paper's experimental campaign, runs show the same problem (down to about -1.2e17, and -7e27 in one row), and the appendix acknowledges it.
 - **Timing depends on hardware.** Runtime and memory numbers from a laptop are not comparable with the cluster used for the paper.
 
-The original full experiments ran on a computing cluster that the authors can no longer access, so **the maintainers cannot reproduce the full experimental campaign today**. What you can do is run the pipeline end to end on the small `binary_update` data lake (and on other lakes you obtain) and compare distributions, not exact per-run values.
+The original full experiments ran on a computing cluster that the authors can no longer access, so **the full experimental campaign cannot be reproduced exactly today**. What you can do is run the pipeline end to end on the small `binary_update` data lake (and on other lakes you obtain) and compare distributions, not exact per-run values.
 
 The per-run result files of the paper are not included in this repository.
 
@@ -59,7 +59,7 @@ This runs metadata creation, index preparation, querying and an evaluation on th
    pixi install -e latest
    ```
 
-   The first install downloads packages and can take several minutes. Always pass `-e`; there is no default environment.
+   The first install downloads packages and can take several minutes. Always pass `-e` to specify the environment to use; there is no default environment.
 
 3. **Download and unpack the small data lake** (about 300 MB, 295 MiB). The archive is `binary.tar.gz` in the Zenodo record and contains the folder `binary_update/`:
 
@@ -131,7 +131,7 @@ This runs metadata creation, index preparation, querying and an evaluation on th
 
 8. **Find the results.** Each run prints a run name (for example `0000-q3jb7xc3`) and writes its output under `results/logs/<run-name>/`: the per-run JSON files are in `json/`, the logs in `run_logs/`, and the config in `<run-name>.cfg`. Query results are under `results/query_results/binary_update/`.
 
-Measured on a laptop: metadata about 20 s, exact-matching index about 30 s, query about 1 s, evaluation about 30 s (one fold, two selectors). The numbers in the evaluation differ between runs because the split has no seed. To run MinHash as well, use `prepare-minhash-binary_update.toml` (slower to index) and `query-minhash-binary_update.toml`, then add `"minhash"` to `join_discovery_method` in the evaluation config.
+Measured on a M3 Macbook Air: metadata about 20 s, exact-matching index about 30 s, query about 1 s, evaluation about 30 s (one fold, two selectors). The numbers in the evaluation differ between runs because the split has no seed. To run MinHash as well, use `prepare-minhash-binary_update.toml` (slower to index) and `query-minhash-binary_update.toml`, then add `"minhash"` to `join_discovery_method` in the evaluation config.
 
 ## Key terms
 
@@ -338,7 +338,7 @@ Notes:
 | YADL 10k | `wordnet_vldb_10` | `yadl_10k.tar.gz` | 4.5 GiB |
 | YADL 50k | `wordnet_vldb_50` | `yadl_50k.tar.gz` | 22.6 GiB |
 
-The small `binary_update` lake (about 300 MB) is the one to start with. Only the YADL archives are on Zenodo. **Open Data US** is a real data lake used in earlier work (Nargesian et al. 2018; Metam), but it is not part of these Zenodo records and not included in this repository, so the Open Data experiments cannot be run without obtaining it separately.
+The small `binary_update` lake (about 300 MB) should be used for setting up the environment and debugging. Only the YADL archives are on Zenodo. **Open Data US** is a real data lake used in earlier work (Nargesian et al. 2018; Metam), but it is not part of these Zenodo records and not included in this repository, so the Open Data experiments cannot be run without obtaining it separately.
 
 The base tables are in `data/source_tables/`, which is the only versioned part of `data/`. They come from:
 
@@ -387,9 +387,20 @@ The script reads the Starmie parquet files and writes the index pickles that the
 
 If you use this code or data, please cite:
 
-> Riccardo Cappuzzo, Aimee Coelho, Felix Lefebvre, Paolo Papotti, and Gael Varoquaux. "Retrieve, Merge, Predict: Augmenting Tables with Data Lakes." Submitted to TMLR.
+> Riccardo Cappuzzo, Aimee Coelho, Félix Lefebvre, Paolo Papotti, Gaël Varoquaux: Retrieve, Merge, Predict: Augmenting Tables with Data Lakes. Trans. Mach. Learn. Res. 2025 (2025)
 
-No year, DOI, publication status or OpenReview link for the paper can be verified from this repository, so none is given here. Check the TMLR site for the final reference.
+```
+@article{
+cappuzzo2025retrieve,
+title={Retrieve, Merge, Predict: Augmenting Tables with Data Lakes},
+author={Riccardo Cappuzzo and Aimee Coelho and F{\'e}lix Lefebvre and Paolo Papotti and Ga{\"e}l Varoquaux},
+journal={Transactions on Machine Learning Research},
+issn={2835-8856},
+year={2025},
+url={https://openreview.net/forum?id=4uPJN6yfY1},
+note={}
+}
+```
 
 The code is released under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0); see `LICENSE`. The datasets keep their own licences, listed in [Data](#data).
 
